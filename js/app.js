@@ -41,7 +41,7 @@ function shell(route, title, body) {
   const u = Store.user(), here = STEPS.some(s => s[0] === route) ? 'new' : route;
   const items = u.role === 'Admin' ? [...NAV, ['users', 'users', 'User Management']] : NAV; // AM-05: only admins see this link
   return `<div class="shell"><nav class="side" aria-label="Main"><div class="top"><span>Urban Expansion Lahore</span><button data-act="menu" aria-label="Open menu" aria-expanded="false">${ic('menu')}</button></div><div class="me">${ic('user')}<span>${esc(u.name)}</span></div>${items.map(([h, i, t]) => `<a href="#${h}" ${h === here ? 'aria-current="page"' : ''}>${ic(i)}${t}</a>`).join('')}<button class="out" data-act="logout">${ic('out')}Logout</button></nav>
-  <main class="main"><header><h1>${title}</h1><span class="sample">Sprint 1 frontend</span></header>${body}</main></div>`;
+  <main class="main"><header><h1>${title}</h1></header>${body}</main></div>`;
 }
 const polyOf = p => p.area === 'custom' ? p.poly : M.AREAS[p.area][1];
 const areaName = p => p.area === 'custom' ? 'Custom boundary' : M.AREAS[p.area][0];
@@ -112,6 +112,8 @@ const PAGES = {
     <label for="ar">Study area<select id="ar">${Object.entries(M.AREAS).map(([k, v]) => `<option value="${k}" ${p.area === k ? 'selected' : ''}>${v[0]}</option>`).join('')}<option value="custom" ${p.area === 'custom' ? 'selected' : ''}>Custom boundary</option></select></label>
     <label for="y0">First year<select id="y0">${op(p.y0 || 2015)}</select></label><label for="y1">Second year<select id="y1">${op(p.y1 || 2025)}</select></label><p id="size" class="note"></p><p class="err" role="alert"></p><button class="btn wide">Save &amp; Continue</button></form></div>`; },
     after() {
+      // IP-03: fill both lists with the years that the database has
+      api('years/').then(d => { if (!d?.years) return; ['#y0', '#y1'].forEach(k => { const e = $(k); if (!e) return; const v = e.value; e.innerHTML = d.years.map(y => `<option>${y}</option>`).join(''); if (d.years.includes(+v)) e.value = v; }); });
       const p = Store.project(), m = lmap('map'); let poly = p?.area === 'custom' ? p.poly : null, pts = [], drawing = false, shape, line = L.polyline([], { color: '#ffd54a', weight: 3 }).addTo(m);
       const dots = L.layerGroup().addTo(m), cur = () => $('#ar').value === 'custom' ? poly : M.AREAS[$('#ar').value][1];
       const show = () => { shape?.remove(); const q = cur(); if (q) { shape = L.polygon(q, { color: '#fff', weight: 3, fillColor: '#9cc3ff', fillOpacity: .25 }).addTo(m); m.fitBounds(shape.getBounds(), { padding: [16, 16] }); $('#size').textContent = `Selected area: about ${km(M.maskOf(q).reduce((a, b) => a + b, 0) * M.CELL)} sq km inside Lahore's demo grid`; } else $('#size').textContent = 'No boundary drawn yet.'; const own = $('#ar').value === 'custom' && q; $('#gj').hidden = !own; if (own) $('#gjt').textContent = JSON.stringify(Geo.toGeoJSON(q, $('#nm').value), null, 1); };
@@ -123,9 +125,10 @@ const PAGES = {
       $('#fin').onclick = () => { if (pts.length < 3) return toast('Add at least 3 points.'); if (M.maskOf(pts).reduce((a, b) => a + b, 0) < 60) return toast('This area is too small. Draw a bigger one inside Lahore.'); poly = pts; mode(false); $('#ar').value = 'custom'; show(); };
       m.on('click', e => { if (drawing) { pts.push([+e.latlng.lat.toFixed(5), +e.latlng.lng.toFixed(5)]); redraw(); } });
       $('#ar').onchange = () => { if ($('#ar').value === 'custom' && !poly) mode(true); else { mode(false); show(); } }; show();
-      this.submit = () => {
+      this.submit = async () => {
         const name = $('#nm').value.trim(), y0 = +$('#y0').value, y1 = +$('#y1').value;
         if (!name) return bad('Enter a project name.'); if (!cur() || drawing) return bad('Finish the boundary on the map first.'); if (y1 <= y0) return bad('The second year must be later than the first year.');
+        const chk = await api(`years/check/?first=${y0}&second=${y1}`); if (chk?.error) return bad(chk.error); // IP-03: the server checks the years too
         const o = { name, area: $('#ar').value, poly: $('#ar').value === 'custom' ? poly : null, geojson: $('#ar').value === 'custom' ? Geo.toGeoJSON(poly, name) : null, y0, y1 }; let q = Store.project();
         if (!q) { q = { id: Store.id(), owner: Store.db.session, upload: null }; Store.db.projects.push(q); Store.db.current = q.id; }
         touch(q, o); go('images');
@@ -153,9 +156,17 @@ const PAGES = {
       $('#upx').onclick = () => { touch(p, { upload: null }); $('#file').value = ''; msg('Image removed.'); showUp(); }; showUp();
     } },
 
-  // AM-07: view and update the profile
+  // AM-07: view and update the profile (saved in SQLite through /api/profile/)
   profile: { title: () => 'Profile', html() { const u = Store.user(); return `<form class="card stack" novalidate style="max-width:760px"><h2>Personal Information</h2>${field('nm', 'Full name', 'text', u.name)}${field('em', 'Email address', 'email', u.email, 'readonly')}${field('og', 'Affiliation', 'text', u.org)}<p>Role: ${u.role}</p><p class="err" role="alert"></p><div><button class="btn">Save Changes</button></div></form>`; },
-    submit() { const u = Store.user(), n = $('#nm').value.trim(); if (!n) return bad('Enter your name.'); u.name = n; u.org = $('#og').value.trim(); Store.save(); render(); toast('Changes saved'); } },
+    async after() {
+      const d = await api('profile/'); if (!d || d.error || !$('#og')) return;
+      $('#nm').value = d.name; $('#em').value = d.email; $('#og').value = d.affiliation;
+    },
+    async submit() {
+      const u = Store.user(), name = $('#nm').value.trim(), affiliation = $('#og').value.trim(); if (!name) return bad('Enter your name.');
+      const d = await api('profile/', { name, affiliation }); if (d?.error) return bad(d.error);
+      u.name = name; u.org = affiliation; Store.save(); render(); toast(d ? 'Changes saved in the database' : 'Changes saved in this browser');
+    } },
 
   // AM-06: admin sees all users and turns accounts on or off
   users: { admin: 1, title: () => 'User Management', html: () => `<section class="card stack">${field('q', 'Search users', 'search')}<div class="scroll"><table class="cards"><thead><tr><th>ID</th><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody id="ub"></tbody></table></div></section>`,
@@ -164,7 +175,7 @@ const PAGES = {
 
 /* ---------- actions shared by several screens ---------- */
 const ACT = {
-  logout() { Store.db.session = Store.db.current = null; Store.save(); go('signin'); }, // AM-03
+  async logout() { await api('logout/', {}); Store.db.session = Store.db.current = null; Store.save(); go('signin'); }, // AM-03
   demo: id => { const u = Store.db.users.find(u => u.id === id); if (!u.active) return bad('This demo account was deactivated.'); login(u); },
   close: closeModal,
   menu() { const o = $('.side').classList.toggle('open'); $('.top button').setAttribute('aria-expanded', o); },
