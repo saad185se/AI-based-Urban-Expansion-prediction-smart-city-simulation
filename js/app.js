@@ -82,18 +82,20 @@ const CLASSES = [ // LC-01: the same list is in the database (landcover/migratio
 const PAGES = {
   // AM-01: create an account
   signup: { open: 1, html: () => authPage(`<form class="stack" novalidate><h1>Create Account</h1>${field('nm', 'Name', 'text', '', 'autocomplete="name"')}${field('em', 'Email address', 'email', '', 'autocomplete="email"')}${field('pw', 'Password', 'password', '', 'autocomplete="new-password"')}${field('p2', 'Confirm password', 'password', '', 'autocomplete="new-password"')}<p class="err" role="alert"></p><button class="btn wide">Sign Up</button><p class="mute">Already have an account? <a href="#signin">Sign In</a></p><p class="mute">Demo only: use a made-up password, not a real one.</p></form>`),
-    submit() {
+    async submit() {
       const name = $('#nm').value.trim(), email = $('#em').value.trim().toLowerCase(), pw = $('#pw').value;
       if (!name) return bad('Enter your name.'); if (!EMAIL.test(email)) return bad('Enter a valid email address.');
       if (Store.db.users.some(u => u.email === email)) return bad('An account with this email already exists.');
       if (weak(pw)) return bad(WEAK); if (pw !== $('#p2').value) return bad('The two passwords do not match.');
-      Store.db.users.push({ id: Store.id(), name, email, role: 'Standard', active: true, org: '', pass: Store.hashDemo(pw) }); Store.save(); toast('Account created. Sign in to continue.'); go('signin');
+      const d = await api('signup/', { name, email, password: pw });
+      if (d?.error) return bad(d.error);
+      if (d) { toast('Account created. Sign in to continue.'); return go('signin'); }
     } },  // AM-02: log in
   signin: { open: 1, html: () => authPage(`<form class="stack" novalidate><h1>Sign In</h1>${field('em', 'Email address', 'email', '', 'autocomplete="username"')}${field('pw', 'Password', 'password', '', 'autocomplete="current-password"')}<p class="err" role="alert"></p><a href="#forgot">Forgot password?</a><button class="btn wide">Sign In</button><p class="mute">Don't have an account? <a href="#signup">Sign Up</a></p><hr style="width:100%;border:0;border-top:1px solid var(--line)"><p class="mute">Demo shortcuts</p><div class="g g2" style="margin:0"><button type="button" class="btn alt" data-act="demo" data-id="1">Enter as user</button><button type="button" class="btn alt" data-act="demo" data-id="2">Enter as admin</button></div></form>`),
-    submit() {
-      const u = Store.db.users.find(x => x.email === $('#em').value.trim().toLowerCase());
-      if (!u || u.pass !== Store.hashDemo($('#pw').value)) return bad('The email or password is incorrect.');
-      if (!u.active) return bad('This account is deactivated. Contact the administrator.'); login(u);
+    async submit() {
+      const d = await api('login/', { email: $('#em').value, password: $('#pw').value });
+      if (d?.error) return bad(d.error);
+      if (d) return login(Store.fromServer(d));
     } },  // AM-04: reset password
   forgot: { open: 1, html: () => authPage(`<form class="stack" novalidate><h1>Forgot Password?</h1><p>Enter your email address to reset your password.</p>${field('em', 'Email address', 'email')}<p class="err" role="alert"></p><div class="row between"><a href="#signin">Cancel</a><button class="btn">Send Reset Link</button></div><div id="sent"></div></form>`),
     submit() {
@@ -108,7 +110,11 @@ const PAGES = {
     const p = mine(), up = p.filter(x => x.upload).length, card = (t, n, i) => `<div class="card stat"><div>${t}<b>${n}</b></div>${ic(i)}</div>`;
     const rows = p.map(x => `<tr><td data-l="Project name">${esc(x.name)}</td><td data-l="Study area">${areaName(x)}</td><td data-l="Years">${x.y0} and ${x.y1}</td><td data-l="Modified">${fmt(x.at)}</td><td data-l="Image"><span class="tag ${x.upload ? '' : 'wait'}">${x.upload ? 'Uploaded' : 'Not uploaded'}</span></td><td><button class="link" data-act="open" data-id="${x.id}">Open</button></td></tr>`).join('');
     return `<div class="g g3">${card('Saved analyses', p.length, 'list')}${card('With image', up, 'check')}${card('Without image', p.length - up, 'chart')}</div>
-    <section class="card stack"><div class="row between"><h2>Recent Analyses</h2><a class="btn" href="#new">${ic('plus')}New Analysis</a></div>${p.length ? `<div class="scroll"><table class="cards"><thead><tr><th>Project name</th><th>Study area</th><th>Years</th><th>Modified</th><th>Image</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="note">No analyses yet. Start a new one.</p>'}</section>`; } },
+    <section class="card stack"><div class="row between"><h2>Recent Analyses</h2><a class="btn" href="#new">${ic('plus')}New Analysis</a></div>${p.length ? `<div class="scroll"><table class="cards"><thead><tr><th>Project name</th><th>Study area</th><th>Years</th><th>Modified</th><th>Image</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="note">No analyses yet. Start a new one.</p>'}</section>`; },
+    async after() {
+      const d = await api('studies/');
+      if (d?.studies && Store.setStudies(d.studies)) render();
+    } },
 
   // IP-01: choose a Lahore zone.  IP-02: draw a boundary.  IP-03: choose the years
   study: { title: () => 'Study Area Selection', html() {
