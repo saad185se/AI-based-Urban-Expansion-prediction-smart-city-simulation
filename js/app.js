@@ -71,6 +71,7 @@ const bad = m => { $('.err').textContent = m; return false; };
 function login(u) { Store.db.session = u.id; Store.db.current = null; Store.save(); go('dashboard'); }
 const mine = () => Store.db.projects.filter(p => p.owner === Store.db.session).sort((a, b) => b.at.localeCompare(a.at));
 let resetFor = null;
+const resetLink = () => new URLSearchParams(location.search); // AM-04: uid and token from the email link
 
 /* ---------- screens ---------- */
 const CLASSES = [ // LC-01: the same list is in the database (landcover/migrations/0002_add_classes.py)
@@ -85,25 +86,40 @@ const PAGES = {
     async submit() {
       const name = $('#nm').value.trim(), email = $('#em').value.trim().toLowerCase(), pw = $('#pw').value;
       if (!name) return bad('Enter your name.'); if (!EMAIL.test(email)) return bad('Enter a valid email address.');
-      if (Store.db.users.some(u => u.email === email)) return bad('An account with this email already exists.');
       if (weak(pw)) return bad(WEAK); if (pw !== $('#p2').value) return bad('The two passwords do not match.');
       const d = await api('signup/', { name, email, password: pw });
       if (d?.error) return bad(d.error);
       if (d) { toast('Account created. Sign in to continue.'); return go('signin'); }
+      if (Store.db.users.some(u => u.email === email)) return bad('An account with this email already exists.');
+      if (weak(pw)) return bad(WEAK); if (pw !== $('#p2').value) return bad('The two passwords do not match.');
+      Store.db.users.push({ id: Store.id(), name, email, role: 'Standard', active: true, org: '', pass: Store.hashDemo(pw) }); Store.save(); toast('Account created. Sign in to continue.'); go('signin');
     } },  // AM-02: log in
   signin: { open: 1, html: () => authPage(`<form class="stack" novalidate><h1>Sign In</h1>${field('em', 'Email address', 'email', '', 'autocomplete="username"')}${field('pw', 'Password', 'password', '', 'autocomplete="current-password"')}<p class="err" role="alert"></p><a href="#forgot">Forgot password?</a><button class="btn wide">Sign In</button><p class="mute">Don't have an account? <a href="#signup">Sign Up</a></p><hr style="width:100%;border:0;border-top:1px solid var(--line)"><p class="mute">Demo shortcuts</p><div class="g g2" style="margin:0"><button type="button" class="btn alt" data-act="demo" data-id="1">Enter as user</button><button type="button" class="btn alt" data-act="demo" data-id="2">Enter as admin</button></div></form>`),
     async submit() {
       const d = await api('login/', { email: $('#em').value, password: $('#pw').value });
       if (d?.error) return bad(d.error);
       if (d) return login(Store.fromServer(d));
+      const u = Store.db.users.find(x => x.email === $('#em').value.trim().toLowerCase());
+      if (!u || u.pass !== Store.hashDemo($('#pw').value)) return bad('The email or password is incorrect.');
+      if (!u.active) return bad('This account is deactivated. Contact the administrator.'); login(u);
     } },  // AM-04: reset password
   forgot: { open: 1, html: () => authPage(`<form class="stack" novalidate><h1>Forgot Password?</h1><p>Enter your email address to reset your password.</p>${field('em', 'Email address', 'email')}<p class="err" role="alert"></p><div class="row between"><a href="#signin">Cancel</a><button class="btn">Send Reset Link</button></div><div id="sent"></div></form>`),
-    submit() {
+    async submit() {
       const e = $('#em').value.trim().toLowerCase(); if (!EMAIL.test(e)) return bad('Enter a valid email address.'); bad('');
+      const d = await api('password-reset/', { email: e });
+      if (d?.error) return bad(d.error);
+      if (d) return $('#sent').innerHTML = `<p class="note">${d.message}</p>`;
       resetFor = Store.db.users.find(u => u.email === e) || null;
       $('#sent').innerHTML = `<p class="note">If this email is registered, a reset link is on its way.${resetFor ? ' No email is sent in the demo. <a href="#reset">Open the reset link here</a>.' : ''}</p>`;
-    } },  reset: { open: 1, html: () => authPage(resetFor ? `<form class="stack" novalidate><h1>New Password</h1>${field('pw', 'New password', 'password', '', 'autocomplete="new-password"')}${field('p2', 'Confirm new password', 'password', '', 'autocomplete="new-password"')}<p class="err" role="alert"></p><button class="btn wide">Save Password</button></form>` : `<div class="stack"><h1>Link expired</h1><p>Ask for a new reset link.</p><a class="btn" href="#forgot">Reset password</a></div>`),
-    submit() { const p = $('#pw').value; if (weak(p)) return bad(WEAK); if (p !== $('#p2').value) return bad('The two passwords do not match.'); resetFor.pass = Store.hashDemo(p); Store.save(); resetFor = null; toast('Password changed. Sign in with the new one.'); go('signin'); } },
+    } },  reset: { open: 1, html: () => authPage(resetFor || resetLink().get('token') ? `<form class="stack" novalidate><h1>New Password</h1>${field('pw', 'New password', 'password', '', 'autocomplete="new-password"')}${field('p2', 'Confirm new password', 'password', '', 'autocomplete="new-password"')}<p class="err" role="alert"></p><button class="btn wide">Save Password</button></form>` : `<div class="stack"><h1>Link expired</h1><p>Ask for a new reset link.</p><a class="btn" href="#forgot">Reset password</a></div>`),
+    async submit() { const p = $('#pw').value; if (weak(p)) return bad(WEAK); if (p !== $('#p2').value) return bad('The two passwords do not match.');
+      const q = resetLink();
+      if (q.get('token')) {
+        const d = await api('password-reset/confirm/', { uid: q.get('uid'), token: q.get('token'), password: p });
+        if (d?.error) return bad(d.error);
+        history.replaceState(null, '', '/#signin'); render(); return toast('Password changed. Sign in with the new one.');
+      }
+      resetFor.pass = Store.hashDemo(p); Store.save(); resetFor = null; toast('Password changed. Sign in with the new one.'); go('signin'); } },
 
   // AM-08: dashboard with recent analyses and a New Analysis button
   dashboard: { title: () => `Welcome, ${esc(Store.user().name)}!`, html() {
@@ -190,7 +206,7 @@ const PAGES = {
 
   // AM-06: admin sees all users and turns accounts on or off
   users: { admin: 1, title: () => 'User Management', html: () => `<section class="card stack">${field('q', 'Search users', 'search')}<div class="scroll"><table class="cards"><thead><tr><th>ID</th><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody id="ub"></tbody></table></div></section>`,
-    after() { const f = () => { const q = $('#q').value.toLowerCase(); $('#ub').innerHTML = Store.db.users.filter(u => (u.name + u.email).toLowerCase().includes(q)).map(u => `<tr><td data-l="ID">${u.id}</td><td data-l="Name">${esc(u.name)}</td><td data-l="Email">${esc(u.email)}</td><td data-l="Role">${u.role}</td><td data-l="Status"><span class="tag ${u.active ? '' : 'off'}">${u.active ? 'Active' : 'Inactive'}</span></td><td>${u.id === Store.db.session ? '<span class="mute">You</span>' : `<button class="link ${u.active ? 'red' : ''}" data-act="toggle" data-id="${u.id}">${u.active ? 'Deactivate' : 'Activate'}</button>`}</td></tr>`).join('') || '<tr><td colspan="6">No user matches this search.</td></tr>'; }; $('#q').oninput = f; f(); } }
+    after() { let users = Store.db.users; const f = () => { const q = $('#q').value.toLowerCase(); $('#ub').innerHTML = users.filter(u => (u.name + u.email).toLowerCase().includes(q)).map(u => `<tr><td data-l="ID">${u.id}</td><td data-l="Name">${esc(u.name)}</td><td data-l="Email">${esc(u.email)}</td><td data-l="Role">${u.role}</td><td data-l="Status"><span class="tag ${u.active ? '' : 'off'}">${u.active ? 'Active' : 'Inactive'}</span></td><td>${(u.me ?? u.id === Store.db.session) ? '<span class="mute">You</span>' : `<button class="link ${u.active ? 'red' : ''}" data-act="toggle" data-id="${u.id}">${u.active ? 'Deactivate' : 'Activate'}</button>`}</td></tr>`).join('') || '<tr><td colspan="6">No user matches this search.</td></tr>'; }; $('#q').oninput = f; f(); api('users/').then(d => { if (d?.users && $('#ub')) { users = d.users; f(); } }); } }
 };
 
 /* ---------- actions shared by several screens ---------- */
@@ -200,7 +216,12 @@ const ACT = {
   close: closeModal,
   menu() { const o = $('.side').classList.toggle('open'); $('.top button').setAttribute('aria-expanded', o); },
   open: id => { Store.db.current = id; Store.save(); go('study'); },
-  toggle: id => { const u = Store.db.users.find(x => x.id === id); u.active = !u.active; Store.save(); render(); toast(`${u.name} is now ${u.active ? 'active' : 'inactive'}`); } // AM-06
+  async toggle(id) {
+    const d = await api(`users/${id}/toggle/`, {});
+    if (d?.error) return toast(d.error);
+    if (d) { render(); return toast(d.message); }
+    const u = Store.db.users.find(x => x.id === id); u.active = !u.active; Store.save(); render(); toast(`${u.name} is now ${u.active ? 'active' : 'inactive'}`);
+  } // AM-06
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b) ACT[b.dataset.act](+b.dataset.id); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !modal.hidden) closeModal(); });
