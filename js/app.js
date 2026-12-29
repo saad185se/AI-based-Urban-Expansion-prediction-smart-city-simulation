@@ -36,7 +36,7 @@ const authPage = inner => `<main class="auth"><div class="art">${art}<h1>AI-Base
 const field = (id, label, type = 'text', val = '', extra = '') => `<label for="${id}">${label}<input id="${id}" type="${type}" value="${esc(val)}" ${extra}></label>`;
 const STEPS = [['study', 'Study area and years'], ['images', 'Satellite image']];
 const steps = now => `<ol class="steps two">${STEPS.map(([h, t], i) => `<li ${h === now ? 'class="now"' : ''}>${i === 0 || Store.project() ? `<a href="#${h}" ${h === now ? 'aria-current="step"' : ''}><span class="no">Step ${i + 1} of 2: </span>${t}</a>` : `<span>${t}</span>`}</li>`).join('')}</ol>`;
-const NAV = [['dashboard', 'home', 'Dashboard'], ['new', 'plus', 'New Analysis'], ['profile', 'gear', 'Profile']];
+const NAV = [['dashboard', 'home', 'Dashboard'], ['new', 'plus', 'New Analysis'], ['classes', 'list', 'Land-Cover Classes'], ['profile', 'gear', 'Profile']];
 function shell(route, title, body) {
   const u = Store.user(), here = STEPS.some(s => s[0] === route) ? 'new' : route;
   const items = u.role === 'Admin' ? [...NAV, ['users', 'users', 'User Management']] : NAV; // AM-05: only admins see this link
@@ -73,6 +73,12 @@ const mine = () => Store.db.projects.filter(p => p.owner === Store.db.session).s
 let resetFor = null;
 
 /* ---------- screens ---------- */
+const CLASSES = [ // LC-01: the same list is in the database (landcover/migrations/0002_add_classes.py)
+  { name: 'Built-up', colour: '#D32F2F', description: 'Houses, shops, factories and other buildings' },
+  { name: 'Vegetation', colour: '#2E7D32', description: 'Farm land, parks, trees and grass' },
+  { name: 'Roads', colour: '#616161', description: 'Main roads, streets and parking areas' },
+  { name: 'Other', colour: '#C2A878', description: 'Open soil, water and all remaining land' }
+];
 const PAGES = {
   // AM-01: create an account
   signup: { open: 1, html: () => authPage(`<form class="stack" novalidate><h1>Create Account</h1>${field('nm', 'Name', 'text', '', 'autocomplete="name"')}${field('em', 'Email address', 'email', '', 'autocomplete="email"')}${field('pw', 'Password', 'password', '', 'autocomplete="new-password"')}${field('p2', 'Confirm password', 'password', '', 'autocomplete="new-password"')}<p class="err" role="alert"></p><button class="btn wide">Sign Up</button><p class="mute">Already have an account? <a href="#signin">Sign In</a></p><p class="mute">Demo only: use a made-up password, not a real one.</p></form>`),
@@ -154,6 +160,14 @@ const PAGES = {
         catch (err) { if ($('#fmsg')) { msg(f.name + ' ' + err.message, true); e.target.value = ''; } }
       };
       $('#upx').onclick = () => { touch(p, { upload: null }); $('#file').value = ''; msg('Image removed.'); showUp(); }; showUp();
+    } },
+
+  // LC-01: show the land-cover classes
+  classes: { title: () => 'Land-Cover Classes', html: () => `<section class="card stack"><p>Each colour on the classified map stands for one type of land.</p><div class="scroll"><table><thead><tr><th>Colour</th><th>Class</th><th>Description</th></tr></thead><tbody id="cl"><tr><td colspan="3">Loading…</td></tr></tbody></table></div></section>`,
+    async after() {
+      const d = await api('classes/'); if (!$('#cl')) return;
+      const list = d?.classes || (d ? [] : CLASSES); // no server: show the standard list
+      $('#cl').innerHTML = list.map(c => `<tr><td><span style="display:inline-block;width:28px;height:28px;border:1px solid #0003;background:${esc(c.colour)}"></span></td><td>${esc(c.name)}</td><td>${esc(c.description)}</td></tr>`).join('') || `<tr><td colspan="3">${esc(d.error || 'No classes set.')}</td></tr>`;
     } },
 
   // AM-07: view and update the profile (saved in SQLite through /api/profile/)
