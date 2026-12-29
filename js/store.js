@@ -33,7 +33,9 @@ const Store = (() => {
     // AM-08: put the analyses from the database in the list. Gives true when the list changed.
     setStudies(list) {
       const before = JSON.stringify(db.projects);
-      const now = list.map(s => ({ id: 100000 + s.id, server: s.id, owner: db.session, name: s.name, area: s.area, poly: null, geojson: null, y0: s.first_year, y1: s.second_year, upload: null, at: s.updated_at }));
+      const poly = b => b ? b.geometry.coordinates[0].slice(0, -1).map(([lng, lat]) => [lat, lng]) : null; // IP-02
+      const old = s => db.projects.find(p => p.server === s.id)?.upload || { remote: true };               // IP-04
+      const now = list.map(s => ({ id: 100000 + s.id, server: s.id, owner: db.session, name: s.name, area: s.area, poly: poly(s.boundary), geojson: s.boundary, y0: s.first_year, y1: s.second_year, upload: s.has_image ? old(s) : null, at: s.updated_at }));
       db.projects = [...db.projects.filter(p => !(p.server && p.owner === db.session)), ...now]; save();
       return JSON.stringify(db.projects) !== before;
     },

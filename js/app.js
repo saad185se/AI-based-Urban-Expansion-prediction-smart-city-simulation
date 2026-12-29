@@ -158,7 +158,10 @@ const PAGES = {
         if (!name) return bad('Enter a project name.'); if (!cur() || drawing) return bad('Finish the boundary on the map first.'); if (y1 <= y0) return bad('The second year must be later than the first year.');
         const chk = await api(`years/check/?first=${y0}&second=${y1}`); if (chk?.error) return bad(chk.error); // IP-03: the server checks the years too
         const o = { name, area: $('#ar').value, poly: $('#ar').value === 'custom' ? poly : null, geojson: $('#ar').value === 'custom' ? Geo.toGeoJSON(poly, name) : null, y0, y1 }; let q = Store.project();
+        const d = await api('studies/save/', { id: q?.server, name, area: o.area, boundary: o.geojson, first_year: y0, second_year: y1 }); // IP-01, IP-02
+        if (d?.error) return bad(d.error);
         if (!q) { q = { id: Store.id(), owner: Store.db.session, upload: null }; Store.db.projects.push(q); Store.db.current = q.id; }
+        if (d) { q.server = d.id; q.id = Store.db.current = 100000 + d.id; }
         touch(q, o); go('images');
       };
     } },
@@ -170,7 +173,12 @@ const PAGES = {
     <div><p class="note" id="none">No image uploaded yet.</p><section id="up" class="stack" hidden><h2>Uploaded image</h2><p id="upt"></p><div id="map" class="map small"></div><p class="mute">The white line is your study area.</p><div><button class="btn alt" id="upx">Remove image</button></div></section></div></div>`; },
     after() {
       const p = Store.project();
-      let um; const showUp = () => {
+      let um; const url = `studies/${p.server}/image/`;
+      const showUp = async () => {
+        if (p.upload?.remote) { // the image is on the server, this browser does not have the preview yet
+          const r = await fetch('/api/' + url + 'open/'); if (!r.ok || !$('#up')) return;
+          try { touch(p, { upload: await Geo.readTiff(new File([await r.blob()], 'satellite.tif')) }); } catch (err) { return msg('The saved image ' + err.message, true); }
+        }
         const u = p.upload; $('#up').hidden = !u; $('#none').hidden = !!u; um?.remove(); um = null; if (!u) return;
         $('#upt').textContent = `${u.name}: ${u.width} × ${u.height} pixels, ${u.bands} band${u.bands > 1 ? 's' : ''}, ${u.mb} MB`;
         um = lmap('map'); L.imageOverlay(u.img, u.bounds).addTo(um); L.polygon(polyOf(p), { color: '#fff', weight: 3, fill: false }).addTo(um); um.fitBounds(u.bounds);
@@ -178,10 +186,12 @@ const PAGES = {
       const msg = (t, bad) => { $('#fmsg').textContent = t; $('#fmsg').className = bad ? 'err' : 'mute'; };
       $('#file').onchange = async e => {
         const f = e.target.files[0]; if (!f) return; msg('Reading ' + f.name + '…');
-        try { const u = await Geo.readTiff(f); if (!$('#up')) return; touch(p, { upload: u }); msg(f.name + ' was uploaded and saved with this project.'); showUp(); }
+        try { const u = await Geo.readTiff(f);
+          if (p.server) { const form = new FormData(); form.append('image', f); const d = await api(url, form); if (d?.error) return msg(d.error, true); }
+          if (!$('#up')) return; touch(p, { upload: u }); msg(f.name + ' was uploaded and saved with this project.'); showUp(); }
         catch (err) { if ($('#fmsg')) { msg(f.name + ' ' + err.message, true); e.target.value = ''; } }
       };
-      $('#upx').onclick = () => { touch(p, { upload: null }); $('#file').value = ''; msg('Image removed.'); showUp(); }; showUp();
+      $('#upx').onclick = async () => { if (p.server) { const d = await api(url + 'remove/', {}); if (d?.error) return msg(d.error, true); } touch(p, { upload: null }); $('#file').value = ''; msg('Image removed.'); showUp(); }; showUp();
     } },
 
   // LC-01: show the land-cover classes

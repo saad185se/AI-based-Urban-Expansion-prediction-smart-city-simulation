@@ -16,6 +16,8 @@ def studies_view(request):
         'area': s.area,
         'first_year': s.first_year,
         'second_year': s.second_year,
+        'boundary': s.boundary,
+        'has_image': bool(s.image),
         'updated_at': s.updated_at.isoformat(),
     } for s in Study.objects.filter(owner=request.user)]
     return JsonResponse({'studies': studies})
