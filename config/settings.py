@@ -63,6 +63,7 @@ else:
 
 TIME_ZONE = 'Asia/Karachi'
 USE_TZ = True
+MEDIA_ROOT = BASE_DIR / 'media'  # IP-04: uploaded images
 STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
