@@ -20,6 +20,7 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'accounts',  # AM stories
     'studies',   # IP stories
+    'landcover', # LC stories
 ]
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
