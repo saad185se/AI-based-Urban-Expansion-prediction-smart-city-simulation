@@ -2,6 +2,8 @@
 from django.http import FileResponse, JsonResponse
 from django.views.decorators.http import require_GET, require_POST
 
+from imagery.records import add_record, delete_record
+
 from .models import Study
 
 MAX_SIZE = 100 * 1024 * 1024  # 100 MB
@@ -31,9 +33,10 @@ def upload_image_view(request, study_id):
         return JsonResponse({'error': 'This is not a real TIFF image.'}, status=400)
     file.seek(0)
 
-    study.image.delete(save=False)  # remove the old image first
     study.image = file
     study.save()
+    year = request.POST.get('year', '')
+    add_record(study, file, int(year) if year.isdigit() else None)  # IP-05, IP-07
     return JsonResponse({'message': 'Image saved.'})
 
 
@@ -50,5 +53,9 @@ def remove_image_view(request, study_id):
     study = my_study(request, study_id)
     if study is None:
         return JsonResponse({'error': 'This analysis does not exist.'}, status=400)
-    study.image.delete(save=True)
+    newest = study.images.first()
+    if newest:
+        delete_record(newest)  # IP-07: the image on the map is always the newest
+    else:
+        study.image.delete(save=True)
     return JsonResponse({'message': 'Image removed.'})

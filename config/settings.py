@@ -21,6 +21,7 @@ INSTALLED_APPS = [
     'accounts',  # AM stories
     'studies',   # IP stories
     'landcover', # LC stories
+    'imagery',   # IP-05, IP-07
 ]
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',

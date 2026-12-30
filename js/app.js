@@ -169,8 +169,9 @@ const PAGES = {
   // IP-04: upload a GeoTIFF image
   images: { need: 1, title: () => 'Satellite Image Upload', html() {
     const p = Store.project();
-    return steps('images') + `<div class="card g splitl"><div class="stack"><h2>${esc(p.name)}</h2><p>Study area: ${areaName(p)}<br>Years: ${p.y0} and ${p.y1}</p><label for="file">Upload GeoTIFF (optional)<input type="file" id="file" accept=".tif,.tiff"></label><p id="fmsg" class="mute" role="status">Choose a GeoTIFF image of Lahore, up to 100 MB.</p><a class="btn" href="#dashboard">Finish</a></div>
-    <div><p class="note" id="none">No image uploaded yet.</p><section id="up" class="stack" hidden><h2>Uploaded image</h2><p id="upt"></p><div id="map" class="map small"></div><p class="mute">The white line is your study area.</p><div><button class="btn alt" id="upx">Remove image</button></div></section></div></div>`; },
+    return steps('images') + `<div class="card g splitl"><div class="stack"><h2>${esc(p.name)}</h2><p>Study area: ${areaName(p)}<br>Years: ${p.y0} and ${p.y1}</p><label for="file">Upload GeoTIFF (optional)<input type="file" id="file" accept=".tif,.tiff"></label><label for="iy">Year of the image<select id="iy"><option>${p.y0}</option><option>${p.y1}</option></select></label><p id="fmsg" class="mute" role="status">Choose a GeoTIFF image of Lahore, up to 100 MB.</p><a class="btn" href="#dashboard">Finish</a></div>
+    <div><p class="note" id="none">No image uploaded yet.</p><section id="up" class="stack" hidden><h2>Uploaded image</h2><p id="upt"></p><div id="map" class="map small"></div><p class="mute">The white line is your study area.</p><div><button class="btn alt" id="upx">Remove image</button></div></section></div></div>
+    <section class="card stack" id="il" hidden><h2>Images of this analysis</h2><div class="scroll"><table class="cards"><thead><tr><th>File</th><th>Year</th><th>Size</th><th>Actions</th></tr></thead><tbody id="ib"></tbody></table></div></section>`; },
     after() {
       const p = Store.project();
       let um; const url = `studies/${p.server}/image/`;
@@ -179,19 +180,37 @@ const PAGES = {
           const r = await fetch('/api/' + url + 'open/'); if (!r.ok || !$('#up')) return;
           try { touch(p, { upload: await Geo.readTiff(new File([await r.blob()], 'satellite.tif')) }); } catch (err) { return msg('The saved image ' + err.message, true); }
         }
-        const u = p.upload; $('#up').hidden = !u; $('#none').hidden = !!u; um?.remove(); um = null; if (!u) return;
+        const u = p.upload; $('#up').hidden = !u; $('#none').hidden = !!u; um?.remove(); maps = maps.filter(x => x !== um); um = null; if (!u) return;
         $('#upt').textContent = `${u.name}: ${u.width} × ${u.height} pixels, ${u.bands} band${u.bands > 1 ? 's' : ''}, ${u.mb} MB`;
         um = lmap('map'); L.imageOverlay(u.img, u.bounds).addTo(um); L.polygon(polyOf(p), { color: '#fff', weight: 3, fill: false }).addTo(um); um.fitBounds(u.bounds);
       };
       const msg = (t, bad) => { $('#fmsg').textContent = t; $('#fmsg').className = bad ? 'err' : 'mute'; };
+      // IP-07: list the images.  IP-05: show the details of one image
+      let images = [];
+      const list = async () => {
+        const d = p.server ? await api(`studies/${p.server}/images/`) : null; if (!d?.images || !$('#il')) return;
+        images = d.images; $('#il').hidden = !images.length;
+        $('#ib').innerHTML = images.map(i => `<tr><td data-l="File">${esc(i.name)}</td><td data-l="Year">${i.year || 'Not available'}</td><td data-l="Size">${i.size_mb} MB</td><td><button class="link" data-info="${i.id}">Details</button> <button class="link red" data-del="${i.id}">Remove</button></td></tr>`).join('');
+      };
+      const afterRemove = async () => { msg('Image removed.'); $('#file').value = ''; await list(); touch(p, { upload: images.length ? { remote: true } : null }); showUp(); };
+      $('#ib').onclick = e => {
+        const b = e.target.closest('button'); if (!b) return; const i = images.find(x => x.id === +(b.dataset.info || b.dataset.del));
+        if (b.dataset.info) {
+          const no = 'Not available', wrong = i.taken_on && i.year && +i.taken_on.slice(0, 4) !== i.year;
+          return openModal(`<h2>Image details</h2><p style="overflow-wrap:anywhere">${esc(i.name)}</p><p>Year: <b>${i.year || no}</b><br>Date: <b>${i.taken_on ? fmt(i.taken_on + 'T00:00') : no}</b><br>Source: <b>${esc(i.source || no)}</b><br>Uploaded: <b>${fmt(i.uploaded_at)}</b></p>${wrong ? '<p class="err">The date does not match the chosen year. Please check the image.</p>' : ''}<button class="btn" data-act="close">Close</button>`);
+        }
+        openModal(`<h2>Remove this image?</h2><p style="overflow-wrap:anywhere">${esc(i.name)}</p><p>The file will be deleted from the server.</p><div class="row"><button class="btn" id="yes">Remove</button><button class="btn alt" data-act="close">Cancel</button></div>`);
+        $('#yes').onclick = async () => { const d = await api(`images/${i.id}/remove/`, {}); closeModal(); if (d?.error) return msg(d.error, true); afterRemove(); };
+      };
+      list();
       $('#file').onchange = async e => {
         const f = e.target.files[0]; if (!f) return; msg('Reading ' + f.name + '…');
         try { const u = await Geo.readTiff(f);
-          if (p.server) { const form = new FormData(); form.append('image', f); const d = await api(url, form); if (d?.error) return msg(d.error, true); }
-          if (!$('#up')) return; touch(p, { upload: u }); msg(f.name + ' was uploaded and saved with this project.'); showUp(); }
+          if (p.server) { const form = new FormData(); form.append('image', f); form.append('year', $('#iy').value); const d = await api(url, form); if (d?.error) return msg(d.error, true); }
+          if (!$('#up')) return; touch(p, { upload: u }); msg(f.name + ' was uploaded and saved with this project.'); showUp(); list(); }
         catch (err) { if ($('#fmsg')) { msg(f.name + ' ' + err.message, true); e.target.value = ''; } }
       };
-      $('#upx').onclick = async () => { if (p.server) { const d = await api(url + 'remove/', {}); if (d?.error) return msg(d.error, true); } touch(p, { upload: null }); $('#file').value = ''; msg('Image removed.'); showUp(); }; showUp();
+      $('#upx').onclick = async () => { if (p.server) { const d = await api(url + 'remove/', {}); if (d?.error) return msg(d.error, true); return afterRemove(); } touch(p, { upload: null }); $('#file').value = ''; msg('Image removed.'); showUp(); }; showUp();
     } },
 
   // LC-01: show the land-cover classes
