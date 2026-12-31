@@ -19,6 +19,7 @@ urlpatterns = [
     path('api/', include('studies.urls')),
     path('api/', include('landcover.urls')),
     path('api/', include('imagery.urls')),
+    path('api/', include('preprocess.urls')),
 ]
 # Frontend files: only these three folders can be opened
 for folder in ['css', 'js', 'vendor']:
