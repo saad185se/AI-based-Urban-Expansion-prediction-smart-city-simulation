@@ -7,11 +7,13 @@ from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 
+from preprocess.samples import sample_bytes
 from studies.models import Study
 
 from .details import find_date, find_source
 
 FOLDER = tempfile.mkdtemp()
+REAL = sample_bytes()  # a small GeoTIFF of Lahore
 LANDSAT = 'LC08_L2SP_149038_20150412_20200909_02_T1.TIF'
 
 
@@ -28,7 +30,7 @@ class ImageTests(TestCase):
         self.study = Study.objects.create(owner=self.user, name='A', area='full', first_year=2015, second_year=2025)
 
     def upload(self, name, year=''):
-        file = SimpleUploadedFile(name, b'II*\x00data')
+        file = SimpleUploadedFile(name, REAL)
         return self.client.post(f'/api/studies/{self.study.id}/image/', {'image': file, 'year': year})
 
     def images(self):

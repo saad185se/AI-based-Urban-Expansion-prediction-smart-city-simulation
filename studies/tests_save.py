@@ -5,9 +5,12 @@ from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 
+from preprocess.samples import sample_bytes
+
 from .models import Study
 
 FOLDER = tempfile.mkdtemp()
+REAL = sample_bytes()  # a small GeoTIFF of Lahore
 
 
 def polygon(*points):
@@ -57,13 +60,13 @@ class SaveTests(TestCase):
         study_id = self.save().json()['id']
         self.assertEqual(self.upload(study_id, 'photo.jpg', b'II*\x00data').status_code, 400)
         self.assertEqual(self.upload(study_id, 'fake.tif', b'hello').status_code, 400)
-        self.assertEqual(self.upload(study_id, 'real.tif', b'II*\x00data').status_code, 200)
-        self.assertEqual(b''.join(self.client.get(f'/api/studies/{study_id}/image/open/').streaming_content), b'II*\x00data')
+        self.assertEqual(self.upload(study_id, 'real.tif', REAL).status_code, 200)
+        self.assertEqual(b''.join(self.client.get(f'/api/studies/{study_id}/image/open/').streaming_content), REAL)
 
     def test_other_user_cannot_touch_my_study(self):
         study_id = self.save().json()['id']
-        self.upload(study_id, 'real.tif', b'II*\x00data')
+        self.upload(study_id, 'real.tif', REAL)
         self.client.force_login(User.objects.create_user('other'))
         self.assertEqual(self.save(id=study_id).status_code, 400)
-        self.assertEqual(self.upload(study_id, 'real.tif', b'II*\x00data').status_code, 400)
+        self.assertEqual(self.upload(study_id, 'real.tif', REAL).status_code, 400)
         self.assertEqual(self.client.get(f'/api/studies/{study_id}/image/open/').status_code, 404)

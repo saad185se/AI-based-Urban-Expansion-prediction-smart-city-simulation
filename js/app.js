@@ -34,8 +34,8 @@ ${minaret(182)}${minaret(422)}${dome(310, 240, 34)}${dome(250, 254, 23)}${dome(3
 <path d="M0 330h620" stroke="#fff" stroke-width="3"/>${[20, 78, 160, 452, 540, 598].map(x => `<circle cx="${x}" cy="318" r="13" fill="#4d9a63"/>`).join('')}</svg>`;
 const authPage = inner => `<main class="auth"><div class="art">${art}<h1>AI-Based Urban Expansion Prediction and Smart City Simulation System (Lahore Case Study)</h1></div><section class="card">${inner}</section></main>`;
 const field = (id, label, type = 'text', val = '', extra = '') => `<label for="${id}">${label}<input id="${id}" type="${type}" value="${esc(val)}" ${extra}></label>`;
-const STEPS = [['study', 'Study area and years'], ['images', 'Satellite image']];
-const steps = now => `<ol class="steps two">${STEPS.map(([h, t], i) => `<li ${h === now ? 'class="now"' : ''}>${i === 0 || Store.project() ? `<a href="#${h}" ${h === now ? 'aria-current="step"' : ''}><span class="no">Step ${i + 1} of 2: </span>${t}</a>` : `<span>${t}</span>`}</li>`).join('')}</ol>`;
+const STEPS = [['study', 'Study area and years'], ['images', 'Satellite image'], ['prepare', 'Prepare images']];
+const steps = now => `<ol class="steps two">${STEPS.map(([h, t], i) => `<li ${h === now ? 'class="now"' : ''}>${i === 0 || Store.project() ? `<a href="#${h}" ${h === now ? 'aria-current="step"' : ''}><span class="no">Step ${i + 1} of 3: </span>${t}</a>` : `<span>${t}</span>`}</li>`).join('')}</ol>`;
 const NAV = [['dashboard', 'home', 'Dashboard'], ['new', 'plus', 'New Analysis'], ['classes', 'list', 'Land-Cover Classes'], ['profile', 'gear', 'Profile']];
 function shell(route, title, body) {
   const u = Store.user(), here = STEPS.some(s => s[0] === route) ? 'new' : route;
@@ -169,7 +169,7 @@ const PAGES = {
   // IP-04: upload a GeoTIFF image
   images: { need: 1, title: () => 'Satellite Image Upload', html() {
     const p = Store.project();
-    return steps('images') + `<div class="card g splitl"><div class="stack"><h2>${esc(p.name)}</h2><p>Study area: ${areaName(p)}<br>Years: ${p.y0} and ${p.y1}</p><label for="file">Upload GeoTIFF (optional)<input type="file" id="file" accept=".tif,.tiff"></label><label for="iy">Year of the image<select id="iy"><option>${p.y0}</option><option>${p.y1}</option></select></label><p id="fmsg" class="mute" role="status">Choose a GeoTIFF image of Lahore, up to 100 MB.</p><a class="btn" href="#dashboard">Finish</a></div>
+    return steps('images') + `<div class="card g splitl"><div class="stack"><h2>${esc(p.name)}</h2><p>Study area: ${areaName(p)}<br>Years: ${p.y0} and ${p.y1}</p><label for="file">Upload GeoTIFF (optional)<input type="file" id="file" accept=".tif,.tiff"></label><label for="iy">Year of the image<select id="iy"><option>${p.y0}</option><option>${p.y1}</option></select></label><p id="fmsg" class="mute" role="status">Choose a GeoTIFF image of Lahore with blue, green, red, nir and swir bands, up to 100 MB.</p><a class="btn" href="#prepare">Next</a></div>
     <div><p class="note" id="none">No image uploaded yet.</p><section id="up" class="stack" hidden><h2>Uploaded image</h2><p id="upt"></p><div id="map" class="map small"></div><p class="mute">The white line is your study area.</p><div><button class="btn alt" id="upx">Remove image</button></div></section></div></div>
     <section class="card stack" id="il" hidden><h2>Images of this analysis</h2><div class="scroll"><table class="cards"><thead><tr><th>File</th><th>Year</th><th>Size</th><th>Actions</th></tr></thead><tbody id="ib"></tbody></table></div></section>`; },
     after() {
@@ -211,6 +211,39 @@ const PAGES = {
         catch (err) { if ($('#fmsg')) { msg(f.name + ' ' + err.message, true); e.target.value = ''; } }
       };
       $('#upx').onclick = async () => { if (p.server) { const d = await api(url + 'remove/', {}); if (d?.error) return msg(d.error, true); return afterRemove(); } touch(p, { upload: null }); $('#file').value = ''; msg('Image removed.'); showUp(); }; showUp();
+    } },
+
+  // IP-08: prepare the images.  IP-13: show them on the map.  IP-14: save the dataset
+  prepare: { need: 1, title: () => 'Prepare Images', html() {
+    const p = Store.project();
+    return steps('prepare') + `<div class="card g splitl"><div class="stack"><h2>${esc(p.name)}</h2><p id="pi">${p.server ? 'Loading…' : 'This step needs the server. Log in with your own account.'}</p><button class="btn" id="run" disabled>Prepare Images</button><p id="pmsg" class="mute" role="status"></p><ol id="ps" class="stack" style="padding-left:20px"></ol><button class="btn alt" id="sv" disabled>Save Dataset</button><p id="sat" class="mute"></p><a class="btn alt" href="#dashboard">Finish</a></div>
+    <div><p class="note" id="pn">The prepared images will be shown here.</p><section id="pv" class="stack" hidden><div class="g g2" style="margin:0"><label for="py">Year<select id="py"><option>${p.y0}</option><option>${p.y1}</option></select></label><label for="pl">Layer<select id="pl"><option value="natural">Natural colours</option><option value="ndvi">Plants (NDVI)</option><option value="ndbi">Buildings (NDBI)</option><option value="ndwi">Water (NDWI)</option></select></label></div><div id="map" class="map"></div><p class="mute">Empty places are clouds or have no data.</p></section></div></div>`; },
+    async after() {
+      const p = Store.project(); if (!p.server) return; const url = `studies/${p.server}/`;
+      const msg = (t, bad) => { if (!$('#pmsg')) return; $('#pmsg').textContent = t; $('#pmsg').className = bad ? 'err' : 'mute'; };
+      let pm, over;
+      const show = async () => { // IP-13
+        $('#pv').hidden = false; $('#pn').hidden = true;
+        const d = await api(`${url}prepared/${$('#py').value}/${$('#pl').value}/`); if (!$('#pv')) return; if (!d || d.error) return msg(d?.error || 'The picture could not be loaded.', true);
+        if (!pm) { pm = lmap('map', d.bounds); L.polygon(polyOf(p), { color: '#fff', weight: 2, fill: false }).addTo(pm); }
+        over?.remove(); over = L.imageOverlay(d.picture, d.bounds).addTo(pm);
+      };
+      const state = async () => {
+        const d = await api(url + 'prepare/'); if (!$('#pi')) return; if (!d || d.error) return msg(d?.error || 'Log in again.', true);
+        $('#pi').innerHTML = d.images.map(i => `${i.year}: ${i.name ? esc(i.name) : '<b>no image yet</b>'}`).join('<br>');
+        $('#run').disabled = false; $('#sv').disabled = !d.prepared; $('#sat').textContent = d.saved_at ? 'Saved on ' + fmt(d.saved_at) : ''; return d;
+      };
+      $('#run').onclick = async () => { // IP-08
+        $('#run').disabled = true; $('#ps').innerHTML = ''; msg('Preparing the images. This can take a minute…');
+        const d = await api(url + 'prepare/run/', {}); if (!$('#run')) return; $('#run').disabled = false;
+        if (!d || d.error) return msg(d?.error || 'Log in again.', true);
+        $('#ps').innerHTML = d.steps.map(s => `<li><b>${esc(s.name)}</b> <span class="tag ${s.done ? '' : 'off'}">${s.done ? 'Done' : 'Failed'}</span>${s.note ? `<br><span class="mute" style="overflow-wrap:anywhere">${esc(s.note)}</span>` : ''}</li>`).join('');
+        $('#run').textContent = d.status === 'Failed' ? 'Try Again' : 'Prepare Images';
+        msg(d.status === 'Failed' ? 'Status: Failed' : 'Status: Completed', d.status === 'Failed'); await state(); if (d.status !== 'Failed' && $('#pv')) show();
+      };
+      $('#sv').onclick = async () => { const d = await api(url + 'dataset/save/', {}); if (!d || d.error) return msg(d?.error || 'Log in again.', true); toast('Dataset saved'); state(); }; // IP-14
+      $('#py').onchange = $('#pl').onchange = show;
+      const d = await state(); if (d?.prepared && $('#pv')) show();
     } },
 
   // LC-01: show the land-cover classes
