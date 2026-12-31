@@ -3,6 +3,7 @@ from django.http import FileResponse, JsonResponse
 from django.views.decorators.http import require_GET, require_POST
 
 from imagery.records import add_record, delete_record
+from preprocess.validate import check_upload
 
 from .models import Study
 
@@ -32,6 +33,9 @@ def upload_image_view(request, study_id):
     if file.read(4) not in TIFF_STARTS:
         return JsonResponse({'error': 'This is not a real TIFF image.'}, status=400)
     file.seek(0)
+    error = check_upload(file)  # IP-06: map location and bands
+    if error:
+        return JsonResponse({'error': error}, status=400)
 
     study.image = file
     study.save()
